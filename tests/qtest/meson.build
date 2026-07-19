@@ -198,6 +198,11 @@ qtests_sparc64 = \
   qtests_filter + \
   ['prom-env-test', 'boot-serial-test']
 
+qtests_xtensa = \
+  (config_all_devices.has_key('CONFIG_XTENSA_ESP32S3') ? \
+   ['esp32s3-peripherals-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_IT8951') ? ['it8951-test'] : [])
+
 qtests_npcm7xx = \
   ['npcm7xx_adc-test',
    'npcm7xx_gpio-test',

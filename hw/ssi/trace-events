@@ -33,6 +33,13 @@ ibex_spi_host_transfer(uint32_t tx_data, uint32_t rx_data) "tx_data: 0x%" PRIx32
 ibex_spi_host_write(uint64_t addr, uint32_t size, uint64_t data) "@0x%" PRIx64 " size %u: 0x%" PRIx64
 ibex_spi_host_read(uint64_t addr, uint32_t size) "@0x%" PRIx64 " size %u:"
 
+# esp32s3_spi_host.c
+esp32s3_spi_host_transaction_start(void) "transaction start"
+esp32s3_spi_host_transfer(uint32_t bits, bool tx, bool rx, bool full_duplex) "bits=%u tx=%d rx=%d full-duplex=%d"
+esp32s3_spi_host_transaction_end(void) "transaction end"
+esp32s3_spi_host_read(uint64_t addr, uint32_t value) "@0x%03" PRIx64 " -> 0x%08" PRIx32
+esp32s3_spi_host_write(uint64_t addr, uint32_t value) "@0x%03" PRIx64 " <- 0x%08" PRIx32
+
 #pnv_spi.c
 pnv_spi_read(uint64_t addr, uint64_t val) "addr 0x%" PRIx64 " val 0x%" PRIx64
 pnv_spi_write(uint64_t addr, uint64_t val) "addr 0x%" PRIx64 " val 0x%" PRIx64

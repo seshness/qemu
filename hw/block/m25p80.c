@@ -820,6 +820,7 @@ static void complete_collecting_data(Flash *s)
                 s->four_bytes_address_mode = extract32(s->data[1], 5, 1);
             }
             break;
+        case MAN_GIGADEVICE:
         case MAN_WINBOND:
             if (s->len > 1) {
                 s->quad_enable = !!(s->data[1] & 0x02);
@@ -834,6 +835,7 @@ static void complete_collecting_data(Flash *s)
         break;
     case WRSR2:
         switch (get_man(s)) {
+        case MAN_GIGADEVICE:
         case MAN_WINBOND:
             s->quad_enable = !!(s->data[0] & 0x02);
             break;
@@ -856,27 +858,25 @@ static void complete_collecting_data(Flash *s)
         break;
     case RDID_90:
     case RDID_AB:
-        if (get_man(s) == MAN_SST) {
-            if (s->cur_addr <= 1) {
-                if (s->cur_addr) {
-                    s->data[0] = s->pi->id[2];
-                    s->data[1] = s->pi->id[0];
-                } else {
-                    s->data[0] = s->pi->id[0];
-                    s->data[1] = s->pi->id[2];
-                }
-                s->pos = 0;
-                s->len = 2;
-                s->data_read_loop = true;
-                s->state = STATE_READING_DATA;
+        if (get_man(s) != MAN_SST && get_man(s) != MAN_GIGADEVICE) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "M25P80: Read id (command 0x90/0xAB) is not "
+                          "supported by device\n");
+        } else if (s->cur_addr <= 1) {
+            if (s->cur_addr) {
+                s->data[0] = s->pi->id[2];
+                s->data[1] = s->pi->id[0];
             } else {
-                qemu_log_mask(LOG_GUEST_ERROR,
-                              "M25P80: Invalid read id address\n");
+                s->data[0] = s->pi->id[0];
+                s->data[1] = s->pi->id[2];
             }
+            s->pos = 0;
+            s->len = 2;
+            s->data_read_loop = true;
+            s->state = STATE_READING_DATA;
         } else {
             qemu_log_mask(LOG_GUEST_ERROR,
-                          "M25P80: Read id (command 0x90/0xAB) is not supported"
-                          " by device\n");
+                          "M25P80: Invalid read id address\n");
         }
         break;
 
@@ -1320,6 +1320,7 @@ static void decode_new_cmd(Flash *s, uint32_t value)
         }
 
         switch (get_man(s)) {
+        case MAN_GIGADEVICE:
         case MAN_WINBOND:
             s->needed_bytes = 1;
             s->state = STATE_COLLECTING_DATA;
@@ -1499,6 +1500,7 @@ static void decode_new_cmd(Flash *s, uint32_t value)
         case MAN_MACRONIX:
             s->quad_enable = true;
             break;
+        case MAN_GIGADEVICE:
         case MAN_WINBOND:
             s->data[0] = (!!s->quad_enable) << 1;
             s->pos = 0;

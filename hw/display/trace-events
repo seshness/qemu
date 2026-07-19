@@ -1,5 +1,18 @@
 # See docs/devel/tracing.rst for syntax documentation.
 
+# it8951.c
+it8951_transaction(const char *event) "%s"
+it8951_gpio(const char *name, int level) "%s=%d"
+it8951_command(uint16_t command) "command=0x%04x"
+it8951_register_read(uint16_t reg, uint16_t value) "reg[0x%04x] -> 0x%04x"
+it8951_register_write(uint16_t reg, uint16_t value) "reg[0x%04x] <- 0x%04x"
+it8951_unknown_register(const char *op, uint16_t reg, uint16_t value) "%s reg=0x%04x value=0x%04x"
+it8951_image_load_start(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint16_t format, uint16_t endian, uint32_t address) "x=%u y=%u w=%u h=%u format=%u endian=%u address=0x%08x"
+it8951_image_load_end(uint32_t words) "words=%u"
+it8951_refresh(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint16_t mode, uint32_t delay_ms) "x=%u y=%u w=%u h=%u mode=%u delay-ms=%u"
+it8951_unknown_command(uint16_t command) "command=0x%04x"
+it8951_malformed(const char *reason, uint32_t value) "%s value=0x%x"
+
 # jazz_led.c
 jazz_led_read(uint64_t addr, uint8_t val) "read addr=0x%"PRIx64": 0x%x"
 jazz_led_write(uint64_t addr, uint8_t new) "write addr=0x%"PRIx64": 0x%x"

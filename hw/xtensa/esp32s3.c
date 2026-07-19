@@ -46,6 +46,7 @@
 #include "elf.h"
 
 #include "hw/ssi/esp32s3_spi.h"
+#include "hw/ssi/esp32s3_spi_host.h"
 #include "hw/misc/esp32s3_cache.h"
 #include "hw/char/esp32s3_uart.h"
 #include "hw/misc/esp32s3_rng.h"
@@ -69,6 +70,7 @@
 
 #include "hw/misc/esp32c3_jtag.h"
 #include "hw/display/esp_rgb.h"
+#include "hw/display/it8951.h"
 
 #define TYPE_ESP32S3_SOC "xtensa.esp32s3"
 #define ESP32S3_SOC(obj) OBJECT_CHECK(Esp32s3SocState, (obj), TYPE_ESP32S3_SOC)
@@ -133,6 +135,7 @@ typedef struct Esp32s3SocState {
 
     MemoryRegion cpu_specific_mem[ESP32S3_CPU_COUNT];
     ESP32S3SpiState spi1;
+    ESP32S3SpiHostState spi3;
     ESP32S3CacheState cache;
     ESP32S3EfuseState efuse;
     ESP32S3ClockState clock;
@@ -283,7 +286,9 @@ static void esp32s3_init_spi_flash(Esp32s3SocState *ms, BlockBackend* blk)
                                 qdev_get_gpio_in_named(flash_dev, SSI_GPIO_CS, 0));
 }
 
-static void esp32s3_machine_init_psram(Esp32s3SocState *ms, uint32_t size_mbytes)
+static void esp32s3_machine_init_psram(Esp32s3SocState *ms,
+                                       uint32_t size_mbytes,
+                                       bool is_octal)
 {
     /* PSRAM attached to SPI1, CS1 */
     DeviceState *spi_master = DEVICE(&ms->spi1);
@@ -291,6 +296,7 @@ static void esp32s3_machine_init_psram(Esp32s3SocState *ms, uint32_t size_mbytes
     DeviceState *psram = qdev_new(TYPE_SSI_PSRAM);
     qdev_prop_set_uint32(psram, "size_mbytes", size_mbytes);
     qdev_prop_set_uint8(psram, "cs", 1);
+    qdev_prop_set_bit(psram, "is_octal", is_octal);
     qdev_realize(psram, spi_bus, &error_fatal);
     ms->psram = SSI_PSRAM(psram);
     qdev_connect_gpio_out_named(spi_master, SSI_GPIO_CS, 1,
@@ -320,6 +326,7 @@ struct Esp32s3MachineState {
     DeviceState *flash_dev;
 };
 #define TYPE_ESP32S3_MACHINE MACHINE_TYPE_NAME("esp32s3")
+#define TYPE_RETERMINAL_E1003_MACHINE MACHINE_TYPE_NAME("reterminal-e1003")
 
 static void esp32s3_init_openeth(Esp32s3SocState *ms)
 {
@@ -637,6 +644,8 @@ static void esp32s3_machine_init(MachineState *machine)
 
     object_initialize_child(OBJECT(ss), "extmem", &ss->cache, TYPE_ESP32S3_CACHE);
     object_initialize_child(OBJECT(ss), "spi1", &ss->spi1, TYPE_ESP32S3_SPI);
+    object_initialize_child(OBJECT(ss), "spi3", &ss->spi3,
+                            TYPE_ESP32S3_SPI_HOST);
     object_initialize_child(OBJECT(ss), "efuse", &ss->efuse, TYPE_ESP32S3_EFUSE);
     object_initialize_child(OBJECT(ss), "jtag", &ss->jtag, TYPE_ESP32C3_JTAG);
     object_initialize_child(OBJECT(ss), "gpio", &ss->gpio, TYPE_ESP32S3_GPIO);
@@ -656,7 +665,10 @@ static void esp32s3_machine_init(MachineState *machine)
     object_initialize_child(OBJECT(ss), "timg0", &ss->timg[0], TYPE_ESP32S3_TIMG);
     object_initialize_child(OBJECT(ss), "timg1", &ss->timg[1], TYPE_ESP32S3_TIMG);
     object_initialize_child(OBJECT(ss), "systimer", &ss->systimer, TYPE_ESP32S3_SYSTIMER);
-    object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
+    if (!object_dynamic_cast(OBJECT(machine),
+                             TYPE_RETERMINAL_E1003_MACHINE)) {
+        object_initialize_child(OBJECT(ss), "rgb", &ss->rgb, TYPE_ESP_RGB);
+    }
 
     DeviceState* intmatrix_dev = DEVICE(&ss->intmatrix);
     {
@@ -685,8 +697,21 @@ static void esp32s3_machine_init(MachineState *machine)
             esp32s3_init_spi_flash(ss, blk);
         }
         if (machine->ram_size > 0) {
-            esp32s3_machine_init_psram(ss, (uint32_t) (machine->ram_size / MiB));
+            bool is_octal = object_dynamic_cast(OBJECT(machine),
+                                                TYPE_RETERMINAL_E1003_MACHINE);
+
+            esp32s3_machine_init_psram(ss,
+                                       (uint32_t)(machine->ram_size / MiB),
+                                       is_octal);
         }
+    }
+
+    /* General-purpose SPI3 controller. */
+    {
+        sysbus_realize(SYS_BUS_DEVICE(&ss->spi3), &error_fatal);
+        MemoryRegion *mr = sysbus_mmio_get_region(SYS_BUS_DEVICE(&ss->spi3), 0);
+
+        memory_region_add_subregion_overlap(sys_mem, DR_REG_SPI3_BASE, mr, 0);
     }
 
     /* (Extmem) Cache realization */
@@ -775,6 +800,40 @@ static void esp32s3_machine_init(MachineState *machine)
         memory_region_add_subregion_overlap(sys_mem, DR_REG_GPIO_BASE, mr, 0);
     }
 
+    if (object_dynamic_cast(OBJECT(machine),
+                            TYPE_RETERMINAL_E1003_MACHINE)) {
+        DeviceState *it8951 = qdev_new(TYPE_IT8951);
+
+        qdev_prop_set_uint32(it8951, "width", 1872);
+        qdev_prop_set_uint32(it8951, "height", 1404);
+        qdev_prop_set_bit(it8951, "byte-transfer", true);
+        ssi_realize_and_unref(it8951, ss->spi3.spi, &error_fatal);
+
+        qdev_connect_gpio_out_named(DEVICE(&ss->gpio),
+                                    ESP32S3_GPIO_OUTPUT, 10,
+                                    qdev_get_gpio_in_named(it8951,
+                                                           SSI_GPIO_CS, 0));
+        qdev_connect_gpio_out_named(DEVICE(&ss->gpio),
+                                    ESP32S3_GPIO_OUTPUT, 11,
+                                    qdev_get_gpio_in_named(it8951,
+                                                           IT8951_GPIO_POWER,
+                                                           0));
+        qdev_connect_gpio_out_named(DEVICE(&ss->gpio),
+                                    ESP32S3_GPIO_OUTPUT, 12,
+                                    qdev_get_gpio_in_named(it8951,
+                                                           IT8951_GPIO_RESET,
+                                                           0));
+        qdev_connect_gpio_out_named(DEVICE(&ss->gpio),
+                                    ESP32S3_GPIO_OUTPUT, 21,
+                                    qdev_get_gpio_in_named(it8951,
+                                                           IT8951_GPIO_ENABLE,
+                                                           0));
+        qdev_connect_gpio_out_named(it8951, IT8951_GPIO_HRDY, 0,
+                                    qdev_get_gpio_in_named(DEVICE(&ss->gpio),
+                                                           ESP32S3_GPIO_INPUT,
+                                                           13));
+    }
+
     {
         qdev_realize(DEVICE(&ss->rng), &ss->periph_bus, &error_fatal);
         esp32s3_soc_add_periph_device(sys_mem, &ss->rng, ESP32S3_RNG_BASE);
@@ -860,7 +919,8 @@ static void esp32s3_machine_init(MachineState *machine)
     }
 
     /* RGB display realization */
-    {
+    if (!object_dynamic_cast(OBJECT(machine),
+                             TYPE_RETERMINAL_E1003_MACHINE)) {
         /* Give the internal RAM memory region to the display */
         ss->rgb.intram = dram;
         sysbus_realize(SYS_BUS_DEVICE(&ss->rgb), &error_fatal);
@@ -993,10 +1053,23 @@ static const TypeInfo esp32s3_info = {
     .class_init = esp32s3_machine_class_init,
 };
 
+static void reterminal_e1003_machine_class_init(ObjectClass *oc, void *data)
+{
+    MachineClass *mc = MACHINE_CLASS(oc);
+
+    mc->desc = "Seeed reTerminal E1003 machine";
+}
+
+static const TypeInfo reterminal_e1003_info = {
+    .name = TYPE_RETERMINAL_E1003_MACHINE,
+    .parent = TYPE_ESP32S3_MACHINE,
+    .class_init = reterminal_e1003_machine_class_init,
+};
+
 static void esp32s3_machine_type_init(void)
 {
     type_register_static(&esp32s3_info);
+    type_register_static(&reterminal_e1003_info);
 }
 
 type_init(esp32s3_machine_type_init);
-
